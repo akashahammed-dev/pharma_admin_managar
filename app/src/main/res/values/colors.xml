@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="purple_primary">#6A3DE8</color>
+    <color name="purple_dark">#4B21B8</color>
+    <color name="purple_light">#8E6CF0</color>
+    <color name="purple_surface">#F1EDFC</color>
+
+    <color name="background_gray">#F4F5F9</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#1B1B1F</color>
+
+    <color name="text_primary">#1F1B2E</color>
+    <color name="text_secondary">#6E6A7A</color>
+    <color name="text_hint">#A9A6B3</color>
+
+    <color name="green_paid">#1FAE64</color>
+    <color name="green_paid_bg">#E3F8ED</color>
+
+    <color name="orange_due">#F0932F</color>
+    <color name="orange_due_bg">#FDEEDC</color>
+
+    <color name="red_delete">#E14848</color>
+    <color name="red_delete_bg">#FCE7E7</color>
+
+    <color name="blue_info">#2F80ED</color>
+    <color name="blue_info_bg">#E7F0FE</color>
+
+    <color name="divider">#E7E6ED</color>
+    <color name="card_stroke">#EEEDF4</color>
+</resources>
