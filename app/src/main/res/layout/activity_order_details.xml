@@ -13,7 +13,7 @@
         android:padding="14dp"
         android:paddingBottom="28dp">
 
-        <!-- Order Header & Summary Card -->
+        <!-- Order Header Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -44,6 +44,17 @@
                     android:text="#ORD-0 • Status"
                     android:textColor="#E1BEE7"
                     android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvDetailOfficerName"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text=""
+                    android:textColor="#FFF59D"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/tvDetailAddress"

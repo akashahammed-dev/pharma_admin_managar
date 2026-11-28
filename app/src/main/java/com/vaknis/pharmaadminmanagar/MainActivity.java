@@ -53,19 +53,23 @@ public class MainActivity extends AppCompatActivity {
     private int currentUserId = -1;
     private String currentRole = "";
     private String currentName = "";
+    private boolean isAdmin = false;
 
     private static class RecentOrderItem {
         final int orderId;
         final String businessName;
+        final String officerName;
         final String dateTime;
         final String status;
         final double grandTotal;
         final double paid;
         final double due;
 
-        RecentOrderItem(int orderId, String businessName, String dateTime, String status, double grandTotal, double paid, double due) {
+        RecentOrderItem(int orderId, String businessName, String officerName, String dateTime, String status,
+                        double grandTotal, double paid, double due) {
             this.orderId = orderId;
             this.businessName = businessName;
+            this.officerName = officerName;
             this.dateTime = dateTime;
             this.status = status;
             this.grandTotal = grandTotal;
@@ -90,6 +94,7 @@ public class MainActivity extends AppCompatActivity {
         currentUserId = prefs.getInt(Login_Activity.KEY_USER_ID, -1);
         currentRole = prefs.getString(Login_Activity.KEY_ROLE, "").trim().toLowerCase(Locale.ROOT);
         currentName = prefs.getString("user_name", "");
+        isAdmin = "admin".equals(currentRole);
 
         swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
         tvGreeting = findViewById(R.id.tvGreeting);
@@ -107,8 +112,11 @@ public class MainActivity extends AppCompatActivity {
 
         rvRecentOrders = findViewById(R.id.rvRecentOrders);
         if (rvRecentOrders != null) {
+            int sidePad = (int) (14 * getResources().getDisplayMetrics().density);
+            rvRecentOrders.setPadding(sidePad, rvRecentOrders.getPaddingTop(), sidePad, rvRecentOrders.getPaddingBottom());
+            rvRecentOrders.setClipToPadding(false);
             rvRecentOrders.setLayoutManager(new LinearLayoutManager(this));
-            recentAdapter = new RecentOrderAdapter(recentOrders, order -> {
+            recentAdapter = new RecentOrderAdapter(recentOrders, isAdmin, order -> {
                 Intent intent = new Intent(MainActivity.this, OrderDetailsActivity.class);
                 intent.putExtra(OrderDetailsActivity.EXTRA_ORDER_ID, order.orderId);
                 subScreenLauncher.launch(intent);
@@ -167,7 +175,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyRolePermissions() {
-        boolean isAdmin = "admin".equals(currentRole);
         if (btnAddMedicine != null) {
             btnAddMedicine.setVisibility(isAdmin ? View.VISIBLE : View.GONE);
         }
@@ -288,6 +295,7 @@ public class MainActivity extends AppCompatActivity {
                                 recentOrders.add(new RecentOrderItem(
                                         o.optInt("order_id", 0),
                                         o.optString("business_name", "Unknown Pharmacy"),
+                                        o.optString("officer_name", ""),
                                         o.optString("date_time", ""),
                                         o.optString("status", "Active"),
                                         o.optDouble("grand_total", 0.0),
@@ -319,10 +327,12 @@ public class MainActivity extends AppCompatActivity {
 
     private static class RecentOrderAdapter extends RecyclerView.Adapter<RecentOrderAdapter.RecentVH> {
         private final List<RecentOrderItem> items;
+        private final boolean showOfficer;
         private final OnRecentOrderClick clickListener;
 
-        RecentOrderAdapter(List<RecentOrderItem> items, OnRecentOrderClick clickListener) {
+        RecentOrderAdapter(List<RecentOrderItem> items, boolean showOfficer, OnRecentOrderClick clickListener) {
             this.items = items;
+            this.showOfficer = showOfficer;
             this.clickListener = clickListener;
         }
 
@@ -338,7 +348,13 @@ public class MainActivity extends AppCompatActivity {
             RecentOrderItem item = items.get(position);
             if (holder.tvBusinessName != null) holder.tvBusinessName.setText(item.businessName);
             if (holder.tvOrderIdBadge != null) holder.tvOrderIdBadge.setText("#ORD-" + item.orderId);
-            if (holder.tvMeta != null) holder.tvMeta.setText(item.dateTime + " • " + item.status);
+
+            String metaText = item.dateTime + " • " + item.status;
+            if (showOfficer && item.officerName != null && !item.officerName.trim().isEmpty()) {
+                metaText = metaText + " • Officer: " + item.officerName.trim();
+            }
+            if (holder.tvMeta != null) holder.tvMeta.setText(metaText);
+
             if (holder.tvGrandTotal != null) {
                 holder.tvGrandTotal.setText(String.format(Locale.US, "৳ %.2f", item.grandTotal));
             }

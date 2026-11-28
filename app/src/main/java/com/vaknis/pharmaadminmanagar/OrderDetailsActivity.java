@@ -1,5 +1,7 @@
 package com.vaknis.pharmaadminmanagar;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -58,7 +60,7 @@ public class OrderDetailsActivity extends AppCompatActivity {
         }
     }
 
-    private TextView tvDetailBusinessName, tvDetailOrderInfo, tvDetailAddress;
+    private TextView tvDetailBusinessName, tvDetailOrderInfo, tvDetailOfficerName, tvDetailAddress;
     private TextView tvDetailSubTotal, tvDetailDiscount, tvDetailGrandTotal, tvDetailPaid, tvDetailDue, tvDetailNotes, tvItemsHeader;
     private MaterialCardView cardCollectDue;
     private TextInputEditText etCollectAmount;
@@ -71,11 +73,16 @@ public class OrderDetailsActivity extends AppCompatActivity {
     private int orderId = -1;
     private double currentDue = 0.0;
     private boolean dataChanged = false;
+    private boolean isAdmin = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_order_details);
+
+        SharedPreferences prefs = getSharedPreferences(Login_Activity.PREF_NAME, Context.MODE_PRIVATE);
+        String currentRole = prefs.getString(Login_Activity.KEY_ROLE, "").trim().toLowerCase(Locale.ROOT);
+        isAdmin = "admin".equals(currentRole);
 
         orderId = getIntent().getIntExtra(EXTRA_ORDER_ID, -1);
         if (orderId <= 0) {
@@ -86,6 +93,7 @@ public class OrderDetailsActivity extends AppCompatActivity {
 
         tvDetailBusinessName = findViewById(R.id.tvDetailBusinessName);
         tvDetailOrderInfo = findViewById(R.id.tvDetailOrderInfo);
+        tvDetailOfficerName = findViewById(R.id.tvDetailOfficerName);
         tvDetailAddress = findViewById(R.id.tvDetailAddress);
         tvDetailSubTotal = findViewById(R.id.tvDetailSubTotal);
         tvDetailDiscount = findViewById(R.id.tvDetailDiscount);
@@ -98,8 +106,8 @@ public class OrderDetailsActivity extends AppCompatActivity {
         cardCollectDue = findViewById(R.id.cardCollectDue);
         etCollectAmount = findViewById(R.id.etCollectAmount);
         btnCollectDue = findViewById(R.id.btnCollectDue);
-        rvOrderItems = findViewById(R.id.rvOrderItems);
 
+        rvOrderItems = findViewById(R.id.rvOrderItems);
         rvOrderItems.setLayoutManager(new LinearLayoutManager(this));
         adapter = new OrderItemsAdapter(itemList);
         rvOrderItems.setAdapter(adapter);
@@ -165,6 +173,7 @@ public class OrderDetailsActivity extends AppCompatActivity {
 
     private void bindOrderSummary(JSONObject order) {
         String businessName = order.optString("business_name", "Pharmacy");
+        String officerName = order.optString("officer_name", "");
         String status = order.optString("status", "Active");
         String dateTime = order.optString("date_time", "");
         String location = order.optString("location", "");
@@ -179,6 +188,15 @@ public class OrderDetailsActivity extends AppCompatActivity {
 
         tvDetailBusinessName.setText(businessName);
         tvDetailOrderInfo.setText(String.format(Locale.US, "#ORD-%d • %s • %s", orderId, status, dateTime));
+
+        if (tvDetailOfficerName != null) {
+            if (isAdmin && !officerName.trim().isEmpty()) {
+                tvDetailOfficerName.setVisibility(View.VISIBLE);
+                tvDetailOfficerName.setText("Ordered by Officer: " + officerName.trim());
+            } else {
+                tvDetailOfficerName.setVisibility(View.GONE);
+            }
+        }
 
         String fullAddr = (location + " " + landmark).trim();
         if (!fullAddr.isEmpty()) {

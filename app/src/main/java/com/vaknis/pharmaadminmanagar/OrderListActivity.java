@@ -3,6 +3,7 @@ package com.vaknis.pharmaadminmanagar;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -41,15 +42,18 @@ public class OrderListActivity extends AppCompatActivity {
     private static class OrderModel {
         final int orderId;
         final String businessName;
+        final String officerName;
         final String dateTime;
         final String status;
         final double grandTotal;
         final double paid;
         final double due;
 
-        OrderModel(int orderId, String businessName, String dateTime, String status, double grandTotal, double paid, double due) {
+        OrderModel(int orderId, String businessName, String officerName, String dateTime, String status,
+                   double grandTotal, double paid, double due) {
             this.orderId = orderId;
             this.businessName = businessName;
+            this.officerName = officerName;
             this.dateTime = dateTime;
             this.status = status;
             this.grandTotal = grandTotal;
@@ -70,6 +74,7 @@ public class OrderListActivity extends AppCompatActivity {
 
     private int currentUserId = -1;
     private String currentRole = "";
+    private boolean isAdmin = false;
 
     private final ActivityResultLauncher<Intent> subScreenLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -87,6 +92,7 @@ public class OrderListActivity extends AppCompatActivity {
         SharedPreferences prefs = getSharedPreferences(Login_Activity.PREF_NAME, Context.MODE_PRIVATE);
         currentUserId = prefs.getInt(Login_Activity.KEY_USER_ID, -1);
         currentRole = prefs.getString(Login_Activity.KEY_ROLE, "").trim().toLowerCase(Locale.ROOT);
+        isAdmin = "admin".equals(currentRole);
 
         rvOrders = findViewById(R.id.rvOrders);
         tvEmptyOrders = findViewById(R.id.tvEmptyOrders);
@@ -94,7 +100,7 @@ public class OrderListActivity extends AppCompatActivity {
         btnNewOrder = findViewById(R.id.btnNewOrder);
 
         rvOrders.setLayoutManager(new LinearLayoutManager(this));
-        adapter = new OrderAdapter(orderList, order -> {
+        adapter = new OrderAdapter(orderList, isAdmin, order -> {
             Intent intent = new Intent(OrderListActivity.this, OrderDetailsActivity.class);
             intent.putExtra(OrderDetailsActivity.EXTRA_ORDER_ID, order.orderId);
             subScreenLauncher.launch(intent);
@@ -139,6 +145,7 @@ public class OrderListActivity extends AppCompatActivity {
                                 orderList.add(new OrderModel(
                                         o.optInt("order_id", 0),
                                         o.optString("business_name", "Unknown Pharmacy"),
+                                        o.optString("officer_name", ""),
                                         o.optString("date_time", ""),
                                         o.optString("status", "Active"),
                                         o.optDouble("grand_total", 0.0),
@@ -166,10 +173,12 @@ public class OrderListActivity extends AppCompatActivity {
 
     private static class OrderAdapter extends RecyclerView.Adapter<OrderAdapter.OrderVH> {
         private final List<OrderModel> items;
+        private final boolean showOfficer;
         private final OnOrderClickListener clickListener;
 
-        OrderAdapter(List<OrderModel> items, OnOrderClickListener clickListener) {
+        OrderAdapter(List<OrderModel> items, boolean showOfficer, OnOrderClickListener clickListener) {
             this.items = items;
+            this.showOfficer = showOfficer;
             this.clickListener = clickListener;
         }
 
@@ -185,10 +194,23 @@ public class OrderListActivity extends AppCompatActivity {
             OrderModel item = items.get(position);
             holder.tvBusinessName.setText(item.businessName);
             holder.tvOrderIdBadge.setText("#ORD-" + item.orderId);
-            holder.tvMeta.setText(item.dateTime + " • " + item.status);
+
+            String meta = item.dateTime + " • " + item.status;
+            if (showOfficer && item.officerName != null && !item.officerName.trim().isEmpty()) {
+                meta = meta + " • Officer: " + item.officerName.trim();
+            }
+            holder.tvMeta.setText(meta);
+
             holder.tvGrandTotal.setText(String.format(Locale.US, "৳ %.2f", item.grandTotal));
             holder.tvPaid.setText(String.format(Locale.US, "৳ %.2f", item.paid));
-            holder.tvDue.setText(String.format(Locale.US, "৳ %.2f", item.due));
+
+            if (item.due <= 0.009) {
+                holder.tvDue.setText("Payment Complete");
+                holder.tvDue.setTextColor(Color.parseColor("#00695C"));
+            } else {
+                holder.tvDue.setText(String.format(Locale.US, "৳ %.2f", item.due));
+                holder.tvDue.setTextColor(Color.parseColor("#C62828"));
+            }
 
             holder.itemView.setOnClickListener(v -> {
                 int pos = holder.getAdapterPosition();
