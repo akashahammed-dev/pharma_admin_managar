@@ -1,5 +1,6 @@
 package com.vaknis.pharmaadminmanagar;
 
+import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -10,12 +11,17 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.cardview.widget.CardView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -27,12 +33,16 @@ import com.android.volley.Request;
 import com.android.volley.RequestQueue;
 import com.android.volley.toolbox.StringRequest;
 import com.android.volley.toolbox.Volley;
+import com.google.android.material.button.MaterialButton;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -42,10 +52,36 @@ public class MainActivity extends AppCompatActivity {
     private static final String DASHBOARD_URL = "http://192.168.0.193:8888/api/pharma/get_dashboard.php";
     private static final String GET_ORDERS_URL = "http://192.168.0.193:8888/api/pharma/get_orders.php";
 
+    private static final String[] PERIOD_LABELS = {
+            "Today",
+            "Last 7 Days",
+            "Last 14 Days",
+            "Last 30 Days",
+            "All Time",
+            "Custom Range"
+    };
+    private static final String[] PERIOD_KEYS = {
+            "today",
+            "7days",
+            "14days",
+            "30days",
+            "all",
+            "custom"
+    };
+
     private SwipeRefreshLayout swipeRefreshLayout;
     private TextView tvGreeting, tvTodaySales, tvTodayOrders, tvTotalCustomers, tvTotalDue, tvEmptyOrders, tvViewAll;
+    private TextView tvSalesLabel, tvOrdersLabel, tvDueLabel;
     private CardView btnAddMedicine, btnManageOfficers, btnAddCustomer, btnNewOrder;
     private RecyclerView rvRecentOrders;
+
+    private Spinner spDashboardPeriod;
+    private MaterialButton btnCustomDateRange;
+    private String selectedPeriodKey = "today";
+    private String selectedPeriodLabel = "Today";
+    private String customStartDate = "";
+    private String customEndDate = "";
+    private boolean isFirstSpinnerSelection = true;
 
     private final List<RecentOrderItem> recentOrders = new ArrayList<>();
     private RecentOrderAdapter recentAdapter;
@@ -105,10 +141,17 @@ public class MainActivity extends AppCompatActivity {
         tvEmptyOrders = findViewById(R.id.tvEmptyOrders);
         tvViewAll = findViewById(R.id.tvViewAll);
 
+        tvSalesLabel = findSiblingLabel(tvTodaySales, tvTodaySales);
+        tvOrdersLabel = findSiblingLabel(tvTodayOrders, tvTodayOrders);
+        tvDueLabel = findSiblingLabel(tvTotalDue, tvTotalDue);
+
         btnAddMedicine = findViewById(R.id.btnAddMedicine);
         btnManageOfficers = findViewById(R.id.btnManageOfficers);
         btnAddCustomer = findViewById(R.id.btnAddCustomer);
         btnNewOrder = findViewById(R.id.btnNewOrder);
+
+        setupDashboardPeriodControls();
+        updateOverviewLabels();
 
         rvRecentOrders = findViewById(R.id.rvRecentOrders);
         if (rvRecentOrders != null) {
@@ -168,6 +211,264 @@ public class MainActivity extends AppCompatActivity {
         refreshAllDashboard();
     }
 
+    private TextView findSiblingLabel(TextView valueView, TextView excludeView) {
+        if (valueView == null || !(valueView.getParent() instanceof ViewGroup)) return null;
+        ViewGroup parent = (ViewGroup) valueView.getParent();
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (child instanceof TextView && child != excludeView) {
+                return (TextView) child;
+            }
+        }
+        return null;
+    }
+
+    private void updateOverviewLabels() {
+        String prefix = "custom".equals(selectedPeriodKey) && !customStartDate.isEmpty() && !customEndDate.isEmpty()
+                ? customStartDate + " - " + customEndDate
+                : selectedPeriodLabel;
+
+        if (tvSalesLabel != null) tvSalesLabel.setText(prefix + " Sales");
+        if (tvOrdersLabel != null) tvOrdersLabel.setText(prefix + " Orders");
+        if (tvDueLabel != null) {
+            tvDueLabel.setText("all".equals(selectedPeriodKey) ? "Total Due" : prefix + " Due");
+        }
+    }
+
+    private void setupDashboardPeriodControls() {
+        if (tvTodaySales == null || !(tvTodaySales.getParent() instanceof ViewGroup)) return;
+        ViewGroup salesParent = (ViewGroup) tvTodaySales.getParent();
+        ViewGroup targetContainer = salesParent;
+        int insertIndex = 0;
+
+        if (salesParent.getParent() instanceof ViewGroup) {
+            ViewGroup gridGroup = (ViewGroup) salesParent.getParent();
+            if (gridGroup.getParent() instanceof LinearLayout) {
+                LinearLayout outer = (LinearLayout) gridGroup.getParent();
+                int idx = outer.indexOfChild(gridGroup);
+                if (idx >= 0) {
+                    targetContainer = outer;
+                    insertIndex = idx;
+                }
+            }
+        }
+
+        float density = getResources().getDisplayMetrics().density;
+        int padH = (int) (14 * density);
+        int padB = (int) (10 * density);
+
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        filterRow.setPadding(padH, 0, padH, padB);
+        filterRow.setLayoutParams(rowLp);
+
+        spDashboardPeriod = new Spinner(this);
+        spDashboardPeriod.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (46 * density)
+        ));
+
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, PERIOD_LABELS);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spDashboardPeriod.setAdapter(adapter);
+
+        btnCustomDateRange = new MaterialButton(this);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (44 * density)
+        );
+        btnLp.topMargin = (int) (6 * density);
+        btnCustomDateRange.setLayoutParams(btnLp);
+        btnCustomDateRange.setText("Pick Dates");
+        btnCustomDateRange.setAllCaps(false);
+        btnCustomDateRange.setVisibility(View.GONE);
+        btnCustomDateRange.setOnClickListener(v -> openStartDatePicker());
+
+        MaterialButton btnInventory = new MaterialButton(this);
+        LinearLayout.LayoutParams invLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (44 * density)
+        );
+        invLp.topMargin = (int) (6 * density);
+        btnInventory.setLayoutParams(invLp);
+        btnInventory.setText(isAdmin ? "Manage Inventory / Add Stock" : "View Medicine Stock");
+        btnInventory.setAllCaps(false);
+        btnInventory.setBackgroundColor(Color.parseColor("#311B92"));
+        btnInventory.setTextColor(Color.WHITE);
+        btnInventory.setOnClickListener(v ->
+                startActivity(new Intent(MainActivity.this, InventoryActivity.class)));
+
+        filterRow.addView(spDashboardPeriod);
+        filterRow.addView(btnCustomDateRange);
+        filterRow.addView(btnInventory);
+
+        if (isAdmin) {
+            MaterialButton btnDownloadReport = new MaterialButton(this);
+            LinearLayout.LayoutParams repLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (int) (44 * density)
+            );
+            repLp.topMargin = (int) (6 * density);
+            btnDownloadReport.setLayoutParams(repLp);
+            btnDownloadReport.setText("Download CSV Report");
+            btnDownloadReport.setAllCaps(false);
+            btnDownloadReport.setBackgroundColor(Color.parseColor("#00695C"));
+            btnDownloadReport.setTextColor(Color.WHITE);
+            btnDownloadReport.setOnClickListener(v -> showDownloadReportDialog());
+            filterRow.addView(btnDownloadReport);
+        }
+
+        targetContainer.addView(filterRow, insertIndex);
+
+        spDashboardPeriod.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parentView, View view, int position, long id) {
+                if (position < 0 || position >= PERIOD_KEYS.length) return;
+                selectedPeriodKey = PERIOD_KEYS[position];
+                selectedPeriodLabel = PERIOD_LABELS[position];
+                updateOverviewLabels();
+
+                if ("custom".equals(selectedPeriodKey)) {
+                    btnCustomDateRange.setVisibility(View.VISIBLE);
+                    if (customStartDate.isEmpty() || customEndDate.isEmpty()) {
+                        openStartDatePicker();
+                        return;
+                    }
+                } else {
+                    btnCustomDateRange.setVisibility(View.GONE);
+                }
+
+                if (isFirstSpinnerSelection) {
+                    isFirstSpinnerSelection = false;
+                    return;
+                }
+                fetchDashboardData();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parentView) {
+            }
+        });
+    }
+
+    private void showDownloadReportDialog() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        final String[] startDate = {customStartDate.isEmpty() ? sdf.format(new Date()) : customStartDate};
+        final String[] endDate = {customEndDate.isEmpty() ? sdf.format(new Date()) : customEndDate};
+
+        final List<Integer> officerIds = new ArrayList<>();
+        final List<String> officerNames = new ArrayList<>();
+        officerIds.add(0);
+        officerNames.add("All Officers");
+
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (16 * density);
+
+        LinearLayout dialogLayout = new LinearLayout(this);
+        dialogLayout.setOrientation(LinearLayout.VERTICAL);
+        dialogLayout.setPadding(pad, pad, pad, pad / 2);
+
+        TextView tvOfficerLbl = new TextView(this);
+        tvOfficerLbl.setText("Select Officer");
+        tvOfficerLbl.setTextColor(Color.parseColor("#333333"));
+        dialogLayout.addView(tvOfficerLbl);
+
+        Spinner spOfficer = new Spinner(this);
+        ArrayAdapter<String> officerAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, officerNames);
+        officerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spOfficer.setAdapter(officerAdapter);
+        dialogLayout.addView(spOfficer);
+
+        MaterialButton btnStart = new MaterialButton(this);
+        btnStart.setText("Start Date: " + startDate[0]);
+        btnStart.setAllCaps(false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (10 * density);
+        btnStart.setLayoutParams(lp);
+        dialogLayout.addView(btnStart);
+
+        MaterialButton btnEnd = new MaterialButton(this);
+        btnEnd.setText("End Date: " + endDate[0]);
+        btnEnd.setAllCaps(false);
+        btnEnd.setLayoutParams(lp);
+        dialogLayout.addView(btnEnd);
+
+        btnStart.setOnClickListener(v -> {
+            Calendar cal = Calendar.getInstance();
+            new DatePickerDialog(this, (view, y, m, d) -> {
+                startDate[0] = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d);
+                btnStart.setText("Start Date: " + startDate[0]);
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+        });
+
+        btnEnd.setOnClickListener(v -> {
+            Calendar cal = Calendar.getInstance();
+            new DatePickerDialog(this, (view, y, m, d) -> {
+                endDate[0] = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d);
+                btnEnd.setText("End Date: " + endDate[0]);
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+        });
+
+        // সার্ভার থেকে অফিসারের লিস্ট লোড
+        String officersUrl = "http://192.168.0.193:8888/api/pharma/get_officers_simple.php";
+        StringRequest req = new StringRequest(Request.Method.GET, officersUrl, response -> {
+            try {
+                String clean = response.trim();
+                int idx = clean.indexOf("{");
+                if (idx > 0) clean = clean.substring(idx);
+                JSONObject obj = new JSONObject(clean);
+                JSONArray arr = obj.optJSONArray("officers");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.getJSONObject(i);
+                        officerIds.add(o.optInt("id", 0));
+                        officerNames.add(o.optString("name", "Officer"));
+                    }
+                    officerAdapter.notifyDataSetChanged();
+                }
+            } catch (Exception ignored) {
+            }
+        }, err -> { });
+        Volley.newRequestQueue(this).add(req);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Download CSV Report")
+                .setView(dialogLayout)
+                .setPositiveButton("Download", (d, w) -> {
+                    int pos = spOfficer.getSelectedItemPosition();
+                    int selectedId = (pos >= 0 && pos < officerIds.size()) ? officerIds.get(pos) : 0;
+                    String selectedLabel = (pos >= 0 && pos < officerNames.size()) ? officerNames.get(pos) : "All Officers";
+                    ReportExportHelper.downloadCsvReport(this, selectedId, selectedLabel, startDate[0], endDate[0]);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void openStartDatePicker() {
+        Calendar cal = Calendar.getInstance();
+        new DatePickerDialog(this, (view, year, month, dayOfMonth) -> {
+            customStartDate = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth);
+            openEndDatePicker(year, month, dayOfMonth);
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
+    private void openEndDatePicker(int startY, int startM, int startD) {
+        Calendar cal = Calendar.getInstance();
+        cal.set(startY, startM, startD);
+        new DatePickerDialog(this, (view, year, month, dayOfMonth) -> {
+            customEndDate = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth);
+            btnCustomDateRange.setText(customStartDate + " → " + customEndDate);
+            updateOverviewLabels();
+            fetchDashboardData();
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -194,23 +495,25 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        String url = Uri.parse(DASHBOARD_URL).buildUpon()
+        Uri.Builder builder = Uri.parse(DASHBOARD_URL).buildUpon()
                 .appendQueryParameter("user_id", String.valueOf(currentUserId))
                 .appendQueryParameter("role", currentRole)
-                .build()
-                .toString();
+                .appendQueryParameter("period", selectedPeriodKey);
+
+        if ("custom".equals(selectedPeriodKey) && !customStartDate.isEmpty() && !customEndDate.isEmpty()) {
+            builder.appendQueryParameter("start_date", customStartDate)
+                    .appendQueryParameter("end_date", customEndDate);
+        }
 
         StringRequest request = new StringRequest(
                 Request.Method.GET,
-                url,
+                builder.build().toString(),
                 response -> {
                     if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
 
                     String cleanJson = response == null ? "" : response.trim();
                     int start = cleanJson.indexOf("{");
-                    if (start > 0) {
-                        cleanJson = cleanJson.substring(start);
-                    }
+                    if (start > 0) cleanJson = cleanJson.substring(start);
 
                     try {
                         JSONObject obj = new JSONObject(cleanJson);
@@ -220,27 +523,20 @@ public class MainActivity extends AppCompatActivity {
                         }
 
                         String name = obj.optString("name", currentName);
-                        String todaySales = obj.optString("today_sales", "0.00");
-                        int todayOrders = obj.optInt("today_orders", 0);
+                        String sales = obj.optString("today_sales", "0.00");
+                        int orders = obj.optInt("today_orders", 0);
                         int totalCustomers = obj.optInt("total_customers", 0);
-                        String totalDue = obj.optString("total_due", "0.00");
+                        String due = obj.optString("total_due", "0.00");
 
                         if (tvGreeting != null) {
                             String displayName = name.isEmpty() ? currentRole : name;
                             tvGreeting.setText("Welcome, " + displayName);
                         }
-                        if (tvTodaySales != null) {
-                            tvTodaySales.setText("৳ " + todaySales);
-                        }
-                        if (tvTodayOrders != null) {
-                            tvTodayOrders.setText(String.valueOf(todayOrders));
-                        }
-                        if (tvTotalCustomers != null) {
-                            tvTotalCustomers.setText(String.valueOf(totalCustomers));
-                        }
-                        if (tvTotalDue != null) {
-                            tvTotalDue.setText("৳ " + totalDue);
-                        }
+                        updateOverviewLabels();
+                        if (tvTodaySales != null) tvTodaySales.setText("৳ " + sales);
+                        if (tvTodayOrders != null) tvTodayOrders.setText(String.valueOf(orders));
+                        if (tvTotalCustomers != null) tvTotalCustomers.setText(String.valueOf(totalCustomers));
+                        if (tvTotalDue != null) tvTotalDue.setText("৳ " + due);
 
                     } catch (JSONException e) {
                         Log.e(TAG, "Dashboard JSON error: " + response, e);
@@ -249,8 +545,7 @@ public class MainActivity extends AppCompatActivity {
                 },
                 error -> {
                     if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
-                    String errMsg = error.getMessage() != null ? error.getMessage() : error.toString();
-                    Log.e(TAG, "Dashboard Volley error: " + errMsg, error);
+                    Log.e(TAG, "Dashboard Volley error", error);
                 }
         );
 
@@ -260,9 +555,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void fetchRecentOrders() {
-        if (currentUserId <= 0 || recentAdapter == null) {
-            return;
-        }
+        if (currentUserId <= 0 || recentAdapter == null) return;
 
         String url = Uri.parse(GET_ORDERS_URL).buildUpon()
                 .appendQueryParameter("user_id", String.valueOf(currentUserId))
@@ -276,15 +569,11 @@ public class MainActivity extends AppCompatActivity {
                 response -> {
                     String cleanJson = response == null ? "" : response.trim();
                     int start = cleanJson.indexOf("{");
-                    if (start > 0) {
-                        cleanJson = cleanJson.substring(start);
-                    }
+                    if (start > 0) cleanJson = cleanJson.substring(start);
 
                     try {
                         JSONObject obj = new JSONObject(cleanJson);
-                        if (obj.optBoolean("error", true)) {
-                            return;
-                        }
+                        if (obj.optBoolean("error", true)) return;
 
                         recentOrders.clear();
                         JSONArray arr = obj.optJSONArray("orders");
