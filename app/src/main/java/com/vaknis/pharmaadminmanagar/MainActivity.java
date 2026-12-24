@@ -132,6 +132,11 @@ public class MainActivity extends AppCompatActivity {
         currentName = prefs.getString("user_name", "");
         isAdmin = "admin".equals(currentRole);
 
+        if (currentUserId <= 0) {
+            redirectToLogin();
+            return;
+        }
+
         swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
         tvGreeting = findViewById(R.id.tvGreeting);
         tvTodaySales = findViewById(R.id.tvTodaySales);
@@ -149,6 +154,8 @@ public class MainActivity extends AppCompatActivity {
         btnManageOfficers = findViewById(R.id.btnManageOfficers);
         btnAddCustomer = findViewById(R.id.btnAddCustomer);
         btnNewOrder = findViewById(R.id.btnNewOrder);
+
+        setupHeaderProfileClick();
 
         setupDashboardPeriodControls();
         updateOverviewLabels();
@@ -209,6 +216,63 @@ public class MainActivity extends AppCompatActivity {
         }
 
         refreshAllDashboard();
+    }
+
+    private void openOwnProfileDetails() {
+        String displayName = (currentName == null || currentName.trim().isEmpty())
+                ? currentRole.toUpperCase(Locale.ROOT)
+                : currentName.trim();
+
+        Intent intent = new Intent(MainActivity.this, UserDetailsActivity.class);
+        intent.putExtra(UserDetailsActivity.EXTRA_USER_ID, currentUserId);
+        intent.putExtra(UserDetailsActivity.EXTRA_USER_NAME, displayName);
+        intent.putExtra(UserDetailsActivity.EXTRA_USER_ROLE, currentRole);
+        startActivity(intent);
+    }
+
+    private void setupHeaderProfileClick() {
+        if (tvGreeting == null) return;
+        View.OnClickListener openProfile = v -> openOwnProfileDetails();
+        tvGreeting.setOnClickListener(openProfile);
+
+        if (tvGreeting.getParent() instanceof ViewGroup) {
+            ViewGroup headerParent = (ViewGroup) tvGreeting.getParent();
+            headerParent.setClickable(true);
+            headerParent.setFocusable(true);
+            headerParent.setOnClickListener(openProfile);
+
+            if (headerParent.findViewWithTag("profile_pill_badge") == null) {
+                float density = getResources().getDisplayMetrics().density;
+                TextView badge = new TextView(this);
+                badge.setTag("profile_pill_badge");
+                badge.setText("Account ›");
+                badge.setTextSize(12f);
+                badge.setTextColor(Color.WHITE);
+                badge.setBackgroundColor(Color.parseColor("#33FFFFFF"));
+                badge.setPadding(
+                        (int) (10 * density),
+                        (int) (4 * density),
+                        (int) (10 * density),
+                        (int) (4 * density)
+                );
+                badge.setOnClickListener(openProfile);
+
+                if (headerParent instanceof LinearLayout) {
+                    ((LinearLayout) headerParent).setOrientation(LinearLayout.VERTICAL);
+                }
+                headerParent.addView(badge);
+            }
+        }
+    }
+
+    private void redirectToLogin() {
+        SharedPreferences prefs = getSharedPreferences(Login_Activity.PREF_NAME, Context.MODE_PRIVATE);
+        prefs.edit().clear().apply();
+
+        Intent intent = new Intent(MainActivity.this, Login_Activity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
     }
 
     private TextView findSiblingLabel(TextView valueView, TextView excludeView) {
@@ -415,7 +479,6 @@ public class MainActivity extends AppCompatActivity {
             }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
         });
 
-        // সার্ভার থেকে অফিসারের লিস্ট লোড
         String officersUrl = "http://192.168.0.193:8888/api/pharma/get_officers_simple.php";
         StringRequest req = new StringRequest(Request.Method.GET, officersUrl, response -> {
             try {
@@ -523,6 +586,7 @@ public class MainActivity extends AppCompatActivity {
                         }
 
                         String name = obj.optString("name", currentName);
+                        currentName = name;
                         String sales = obj.optString("today_sales", "0.00");
                         int orders = obj.optInt("today_orders", 0);
                         int totalCustomers = obj.optInt("total_customers", 0);

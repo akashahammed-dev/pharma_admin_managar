@@ -1,23 +1,31 @@
 package com.vaknis.pharmaadminmanagar;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.android.volley.DefaultRetryPolicy;
 import com.android.volley.Request;
+import com.android.volley.toolbox.JsonObjectRequest;
 import com.android.volley.toolbox.StringRequest;
 import com.android.volley.toolbox.Volley;
+import com.google.android.material.button.MaterialButton;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -37,6 +45,7 @@ public class UserDetailsActivity extends AppCompatActivity {
 
     private static final String TAG = "USER_DETAILS";
     private static final String GET_USER_DETAILS_URL = "http://192.168.0.193:8888/api/pharma/get_user_details.php";
+    private static final String TOGGLE_OFFICER_STATUS_URL = "http://192.168.0.193:8888/api/pharma/toggle_officer_status.php";
 
     private static final String[] PERIOD_LABELS = {
             "Today",
@@ -62,10 +71,16 @@ public class UserDetailsActivity extends AppCompatActivity {
 
     private TextView tvName, tvRole, tvId, tvUsername, tvPhone, tvPharmacies, tvOrders, tvPaid, tvDue;
     private TextView tvPeriodLabel, tvPeriodOrders, tvPeriodSales, tvPeriodPaid, tvPeriodDue;
+    private TextView tvAccountStatusBadge;
+    private MaterialButton btnToggleOfficerStatus;
+    private MaterialButton btnLogout;
     private Spinner spDatePeriod;
 
+    private int currentUserId = -1;
     private int targetUserId = -1;
     private String currentRole = "";
+    private String targetRole = "officer";
+    private int targetIsActive = 1;
     private String selectedPeriodKey = "today";
     private String selectedPeriodLabel = "Today";
 
@@ -75,11 +90,20 @@ public class UserDetailsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_user_details);
 
         SharedPreferences prefs = getSharedPreferences(Login_Activity.PREF_NAME, Context.MODE_PRIVATE);
+        currentUserId = prefs.getInt(Login_Activity.KEY_USER_ID, -1);
         currentRole = prefs.getString(Login_Activity.KEY_ROLE, "").trim().toLowerCase(Locale.ROOT);
 
         targetUserId = getIntent().getIntExtra(EXTRA_USER_ID, -1);
         if (targetUserId <= 0) {
             Toast.makeText(this, "Invalid user", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        boolean isAdmin = "admin".equals(currentRole);
+        boolean isOwnProfile = currentUserId > 0 && currentUserId == targetUserId;
+        if (!isAdmin && !isOwnProfile) {
+            Toast.makeText(this, "Access denied. You can only view your own profile.", Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
@@ -101,7 +125,8 @@ public class UserDetailsActivity extends AppCompatActivity {
         tvPeriodPaid = findViewById(R.id.tvPeriodPaid);
         tvPeriodDue = findViewById(R.id.tvPeriodDue);
 
-        // Intent থেকে প্রাথমিক তথ্য বসিয়ে দেওয়া
+        attachStatusToggleAndLogoutControls();
+
         String name = getIntent().getStringExtra(EXTRA_USER_NAME);
         String username = getIntent().getStringExtra(EXTRA_USER_USERNAME);
         String phone = getIntent().getStringExtra(EXTRA_USER_PHONE);
@@ -110,7 +135,9 @@ public class UserDetailsActivity extends AppCompatActivity {
         int orders = getIntent().getIntExtra(EXTRA_USER_ORDERS, 0);
         String due = getIntent().getStringExtra(EXTRA_USER_DUE);
 
+        targetRole = (role == null || role.trim().isEmpty()) ? "officer" : role.trim().toLowerCase(Locale.ROOT);
         bindBasicUser(targetUserId, name, username, phone, role, customers, orders, "0.00", due);
+        updateStatusUi();
 
         ArrayAdapter<String> periodAdapter = new ArrayAdapter<>(
                 this,
@@ -138,6 +165,130 @@ public class UserDetailsActivity extends AppCompatActivity {
         fetchUserDetailsWithPeriod();
     }
 
+    private void attachStatusToggleAndLogoutControls() {
+        if (tvRole == null || !(tvRole.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) tvRole.getParent();
+        float density = getResources().getDisplayMetrics().density;
+
+        tvAccountStatusBadge = new TextView(this);
+        tvAccountStatusBadge.setText("Account Status: ACTIVE");
+        tvAccountStatusBadge.setTextSize(13f);
+        tvAccountStatusBadge.setPadding(0, (int) (6 * density), 0, (int) (6 * density));
+
+        int roleIdx = parent.indexOfChild(tvRole);
+        parent.addView(tvAccountStatusBadge, roleIdx >= 0 ? roleIdx + 1 : parent.getChildCount());
+
+        btnToggleOfficerStatus = new MaterialButton(this);
+        btnToggleOfficerStatus.setText("Deactivate Officer");
+        btnToggleOfficerStatus.setVisibility(View.GONE);
+        btnToggleOfficerStatus.setOnClickListener(v -> confirmToggleOfficerStatus());
+
+        int anchorIdx = spDatePeriod != null ? parent.indexOfChild(spDatePeriod) : -1;
+        parent.addView(btnToggleOfficerStatus, anchorIdx >= 0 ? anchorIdx : parent.getChildCount());
+
+        // নিজের প্রোফাইল দেখলে নিচে Logout বাটন (অন্য অফিসারের প্রোফাইলে নয়)
+        if (currentUserId > 0 && currentUserId == targetUserId) {
+            btnLogout = new MaterialButton(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (46 * density)
+            );
+            lp.topMargin = (int) (16 * density);
+            btnLogout.setLayoutParams(lp);
+            btnLogout.setText("Logout");
+            btnLogout.setAllCaps(false);
+            btnLogout.setBackgroundColor(Color.parseColor("#C62828"));
+            btnLogout.setTextColor(Color.WHITE);
+            btnLogout.setOnClickListener(v -> logout(this));
+            parent.addView(btnLogout);
+        }
+    }
+
+    private void updateStatusUi() {
+        if (tvAccountStatusBadge != null) {
+            if (targetIsActive == 1) {
+                tvAccountStatusBadge.setText("Account Status: ACTIVE");
+                tvAccountStatusBadge.setTextColor(Color.parseColor("#00695C"));
+            } else {
+                tvAccountStatusBadge.setText("Account Status: INACTIVE (Login Blocked)");
+                tvAccountStatusBadge.setTextColor(Color.parseColor("#C62828"));
+            }
+        }
+
+        if (btnToggleOfficerStatus != null) {
+            boolean showForAdmin = "admin".equals(currentRole) && "officer".equals(targetRole) && currentUserId != targetUserId;
+            btnToggleOfficerStatus.setVisibility(showForAdmin ? View.VISIBLE : View.GONE);
+            if (showForAdmin) {
+                if (targetIsActive == 1) {
+                    btnToggleOfficerStatus.setText("Deactivate Officer");
+                    btnToggleOfficerStatus.setBackgroundColor(Color.parseColor("#C62828"));
+                } else {
+                    btnToggleOfficerStatus.setText("Activate Officer");
+                    btnToggleOfficerStatus.setBackgroundColor(Color.parseColor("#00695C"));
+                }
+            }
+        }
+    }
+
+    private void confirmToggleOfficerStatus() {
+        int nextStatus = targetIsActive == 1 ? 0 : 1;
+        String actionWord = nextStatus == 0 ? "deactivate" : "activate";
+        String msg = nextStatus == 0
+                ? "This officer will no longer be able to log in, while past orders and pharmacies stay safe. Continue?"
+                : "Allow this officer to log in again?";
+
+        new AlertDialog.Builder(this)
+                .setTitle(nextStatus == 0 ? "Deactivate Officer?" : "Activate Officer?")
+                .setMessage(msg)
+                .setPositiveButton("Yes, " + actionWord, (d, w) -> sendToggleOfficerStatus(nextStatus))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void sendToggleOfficerStatus(int nextStatus) {
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("role", currentRole);
+            payload.put("officer_id", targetUserId);
+            payload.put("is_active", nextStatus);
+        } catch (JSONException e) {
+            Toast.makeText(this, "Failed to build request", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (btnToggleOfficerStatus != null) {
+            btnToggleOfficerStatus.setEnabled(false);
+        }
+
+        JsonObjectRequest req = new JsonObjectRequest(
+                Request.Method.POST,
+                TOGGLE_OFFICER_STATUS_URL,
+                payload,
+                response -> {
+                    if (btnToggleOfficerStatus != null) {
+                        btnToggleOfficerStatus.setEnabled(true);
+                    }
+                    boolean err = response.optBoolean("error", true);
+                    String message = response.optString("message", "Updated");
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                    if (!err) {
+                        targetIsActive = response.optInt("is_active", nextStatus);
+                        updateStatusUi();
+                        setResult(RESULT_OK);
+                    }
+                },
+                error -> {
+                    if (btnToggleOfficerStatus != null) {
+                        btnToggleOfficerStatus.setEnabled(true);
+                    }
+                    Toast.makeText(this, "Network error updating status", Toast.LENGTH_SHORT).show();
+                }
+        );
+
+        req.setRetryPolicy(new DefaultRetryPolicy(15000, 0, DefaultRetryPolicy.DEFAULT_BACKOFF_MULT));
+        Volley.newRequestQueue(this).add(req);
+    }
+
     private void bindBasicUser(int id, String name, String username, String phone, String role,
                                int customers, int orders, String paid, String due) {
         String displayName = (name == null || name.trim().isEmpty()) ? "User #" + id : name.trim();
@@ -146,6 +297,8 @@ public class UserDetailsActivity extends AppCompatActivity {
         String displayPhone = (phone == null || phone.trim().isEmpty()) ? "N/A" : phone.trim();
         String displayPaid = (paid == null || paid.trim().isEmpty()) ? "0.00" : paid.trim();
         String displayDue = (due == null || due.trim().isEmpty()) ? "0.00" : due.trim();
+
+        targetRole = displayRole.toLowerCase(Locale.ROOT);
 
         tvName.setText(displayName);
         tvRole.setText(displayRole);
@@ -161,6 +314,7 @@ public class UserDetailsActivity extends AppCompatActivity {
     private void fetchUserDetailsWithPeriod() {
         String url = Uri.parse(GET_USER_DETAILS_URL).buildUpon()
                 .appendQueryParameter("role", currentRole)
+                .appendQueryParameter("requester_id", String.valueOf(currentUserId))
                 .appendQueryParameter("user_id", String.valueOf(targetUserId))
                 .appendQueryParameter("period", selectedPeriodKey)
                 .build()
@@ -183,6 +337,7 @@ public class UserDetailsActivity extends AppCompatActivity {
 
                         JSONObject userObj = obj.optJSONObject("user");
                         if (userObj != null) {
+                            targetIsActive = userObj.optInt("is_active", 1);
                             bindBasicUser(
                                     userObj.optInt("id", targetUserId),
                                     userObj.optString("name", ""),
@@ -194,6 +349,7 @@ public class UserDetailsActivity extends AppCompatActivity {
                                     userObj.optString("total_paid", "0.00"),
                                     userObj.optString("total_due", "0.00")
                             );
+                            updateStatusUi();
                         }
 
                         JSONObject periodObj = obj.optJSONObject("period_summary");
@@ -220,5 +376,23 @@ public class UserDetailsActivity extends AppCompatActivity {
 
         req.setRetryPolicy(new DefaultRetryPolicy(15000, 0, DefaultRetryPolicy.DEFAULT_BACKOFF_MULT));
         Volley.newRequestQueue(this).add(req);
+    }
+
+    public static void logout(Activity activity) {
+        if (activity == null) return;
+        new AlertDialog.Builder(activity)
+                .setTitle("Logout?")
+                .setMessage("Are you sure you want to log out of your account?")
+                .setPositiveButton("Logout", (d, w) -> {
+                    SharedPreferences prefs = activity.getSharedPreferences(Login_Activity.PREF_NAME, Context.MODE_PRIVATE);
+                    prefs.edit().clear().apply();
+
+                    Intent intent = new Intent(activity, Login_Activity.class);
+                    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    activity.startActivity(intent);
+                    activity.finish();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 }

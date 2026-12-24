@@ -10,6 +10,10 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -38,9 +42,11 @@ public class OrderListActivity extends AppCompatActivity {
 
     private static final String TAG = "ORDER_LIST";
     private static final String GET_ORDERS_URL = "http://192.168.0.193:8888/api/pharma/get_orders.php";
+    private static final String GET_OFFICERS_URL = "http://192.168.0.193:8888/api/pharma/get_officers_simple.php";
 
     private static class OrderModel {
         final int orderId;
+        final int officerId;
         final String businessName;
         final String officerName;
         final String dateTime;
@@ -49,9 +55,10 @@ public class OrderListActivity extends AppCompatActivity {
         final double paid;
         final double due;
 
-        OrderModel(int orderId, String businessName, String officerName, String dateTime, String status,
-                   double grandTotal, double paid, double due) {
+        OrderModel(int orderId, int officerId, String businessName, String officerName, String dateTime,
+                   String status, double grandTotal, double paid, double due) {
             this.orderId = orderId;
+            this.officerId = officerId;
             this.businessName = businessName;
             this.officerName = officerName;
             this.dateTime = dateTime;
@@ -69,8 +76,17 @@ public class OrderListActivity extends AppCompatActivity {
     private RecyclerView rvOrders;
     private TextView tvEmptyOrders, tvOrderCountSubtitle;
     private MaterialButton btnNewOrder;
-    private final List<OrderModel> orderList = new ArrayList<>();
+    private Spinner spOfficerFilter;
+
+    private final List<OrderModel> allOrders = new ArrayList<>();
+    private final List<OrderModel> visibleOrders = new ArrayList<>();
+    private final List<Integer> officerFilterIds = new ArrayList<>();
+    private final List<String> officerFilterNames = new ArrayList<>();
+    private ArrayAdapter<String> officerFilterAdapter;
     private OrderAdapter adapter;
+
+    private int selectedOfficerFilterId = 0;
+    private boolean isFirstOfficerSpinnerLoad = true;
 
     private int currentUserId = -1;
     private String currentRole = "";
@@ -99,8 +115,10 @@ public class OrderListActivity extends AppCompatActivity {
         tvOrderCountSubtitle = findViewById(R.id.tvOrderCountSubtitle);
         btnNewOrder = findViewById(R.id.btnNewOrder);
 
+        setupOfficerFilterSpinner();
+
         rvOrders.setLayoutManager(new LinearLayoutManager(this));
-        adapter = new OrderAdapter(orderList, isAdmin, order -> {
+        adapter = new OrderAdapter(visibleOrders, isAdmin, order -> {
             Intent intent = new Intent(OrderListActivity.this, OrderDetailsActivity.class);
             intent.putExtra(OrderDetailsActivity.EXTRA_ORDER_ID, order.orderId);
             subScreenLauncher.launch(intent);
@@ -112,7 +130,104 @@ public class OrderListActivity extends AppCompatActivity {
             subScreenLauncher.launch(intent);
         });
 
+        if (isAdmin) {
+            fetchOfficersForFilter();
+        }
         fetchOrders();
+    }
+
+    private void setupOfficerFilterSpinner() {
+        if (!isAdmin || rvOrders == null || !(rvOrders.getParent() instanceof ViewGroup)) return;
+
+        ViewGroup parent = (ViewGroup) rvOrders.getParent();
+        int idx = parent.indexOfChild(rvOrders);
+        if (idx < 0) return;
+
+        float density = getResources().getDisplayMetrics().density;
+        int padH = (int) (14 * density);
+        int padV = (int) (8 * density);
+
+        LinearLayout filterBox = new LinearLayout(this);
+        filterBox.setOrientation(LinearLayout.VERTICAL);
+        filterBox.setPadding(padH, padV, padH, padV);
+
+        TextView lbl = new TextView(this);
+        lbl.setText("Filter by Officer");
+        lbl.setTextSize(12f);
+        lbl.setTextColor(Color.parseColor("#444444"));
+        filterBox.addView(lbl);
+
+        officerFilterIds.clear();
+        officerFilterNames.clear();
+        officerFilterIds.add(0);
+        officerFilterNames.add("All Officers");
+
+        spOfficerFilter = new Spinner(this);
+        spOfficerFilter.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (46 * density)
+        ));
+        officerFilterAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, officerFilterNames);
+        officerFilterAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spOfficerFilter.setAdapter(officerFilterAdapter);
+        filterBox.addView(spOfficerFilter);
+
+        parent.addView(filterBox, idx);
+
+        spOfficerFilter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parentView, View view, int position, long id) {
+                if (position < 0 || position >= officerFilterIds.size()) return;
+                selectedOfficerFilterId = officerFilterIds.get(position);
+                if (isFirstOfficerSpinnerLoad) {
+                    isFirstOfficerSpinnerLoad = false;
+                    return;
+                }
+                applyOfficerFilter();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parentView) {
+            }
+        });
+    }
+
+    private void fetchOfficersForFilter() {
+        StringRequest req = new StringRequest(
+                Request.Method.GET,
+                GET_OFFICERS_URL,
+                response -> {
+                    String clean = response == null ? "" : response.trim();
+                    int idx = clean.indexOf("{");
+                    if (idx > 0) clean = clean.substring(idx);
+                    try {
+                        JSONObject obj = new JSONObject(clean);
+                        JSONArray arr = obj.optJSONArray("officers");
+                        if (arr != null && officerFilterAdapter != null) {
+                            officerFilterIds.clear();
+                            officerFilterNames.clear();
+                            officerFilterIds.add(0);
+                            officerFilterNames.add("All Officers");
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject o = arr.getJSONObject(i);
+                                int id = o.optInt("id", 0);
+                                String name = o.optString("name", "Officer");
+                                if (id > 0) {
+                                    officerFilterIds.add(id);
+                                    officerFilterNames.add(name);
+                                }
+                            }
+                            officerFilterAdapter.notifyDataSetChanged();
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG, "Officer filter parse error", e);
+                    }
+                },
+                err -> Log.e(TAG, "Officer filter network error", err)
+        );
+        req.setRetryPolicy(new DefaultRetryPolicy(15000, 0, DefaultRetryPolicy.DEFAULT_BACKOFF_MULT));
+        Volley.newRequestQueue(this).add(req);
     }
 
     private void fetchOrders() {
@@ -137,13 +252,14 @@ public class OrderListActivity extends AppCompatActivity {
                             return;
                         }
 
-                        orderList.clear();
+                        allOrders.clear();
                         JSONArray arr = obj.optJSONArray("orders");
                         if (arr != null) {
                             for (int i = 0; i < arr.length(); i++) {
                                 JSONObject o = arr.getJSONObject(i);
-                                orderList.add(new OrderModel(
+                                allOrders.add(new OrderModel(
                                         o.optInt("order_id", 0),
+                                        o.optInt("officer_id", 0),
                                         o.optString("business_name", "Unknown Pharmacy"),
                                         o.optString("officer_name", ""),
                                         o.optString("date_time", ""),
@@ -155,9 +271,7 @@ public class OrderListActivity extends AppCompatActivity {
                             }
                         }
 
-                        adapter.notifyDataSetChanged();
-                        tvOrderCountSubtitle.setText(orderList.size() + " orders found");
-                        tvEmptyOrders.setVisibility(orderList.isEmpty() ? View.VISIBLE : View.GONE);
+                        applyOfficerFilter();
 
                     } catch (JSONException e) {
                         Log.e(TAG, "Order list JSON error: " + response, e);
@@ -169,6 +283,22 @@ public class OrderListActivity extends AppCompatActivity {
 
         req.setRetryPolicy(new DefaultRetryPolicy(15000, 0, DefaultRetryPolicy.DEFAULT_BACKOFF_MULT));
         Volley.newRequestQueue(this).add(req);
+    }
+
+    private void applyOfficerFilter() {
+        visibleOrders.clear();
+        if (!isAdmin || selectedOfficerFilterId <= 0) {
+            visibleOrders.addAll(allOrders);
+        } else {
+            for (OrderModel order : allOrders) {
+                if (order.officerId == selectedOfficerFilterId) {
+                    visibleOrders.add(order);
+                }
+            }
+        }
+        adapter.notifyDataSetChanged();
+        tvOrderCountSubtitle.setText(visibleOrders.size() + " orders found");
+        tvEmptyOrders.setVisibility(visibleOrders.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     private static class OrderAdapter extends RecyclerView.Adapter<OrderAdapter.OrderVH> {

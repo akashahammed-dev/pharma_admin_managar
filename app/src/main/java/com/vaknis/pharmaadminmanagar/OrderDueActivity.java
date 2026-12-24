@@ -2,6 +2,7 @@ package com.vaknis.pharmaadminmanagar;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -67,17 +68,21 @@ public class OrderDueActivity extends AppCompatActivity {
         final String name;
         final double mrp;
         final double defaultDiscount;
+        final int stockQty;
+        final int lowStockAlert;
 
-        MedicineItem(int id, String name, double mrp, double defaultDiscount) {
+        MedicineItem(int id, String name, double mrp, double defaultDiscount, int stockQty, int lowStockAlert) {
             this.id = id;
             this.name = name;
             this.mrp = mrp;
             this.defaultDiscount = defaultDiscount;
+            this.stockQty = stockQty;
+            this.lowStockAlert = lowStockAlert;
         }
 
         @Override
         public String toString() {
-            return name + " (৳" + String.format(Locale.US, "%.2f", mrp) + ")";
+            return name + " (Stock: " + stockQty + ")";
         }
     }
 
@@ -102,7 +107,7 @@ public class OrderDueActivity extends AppCompatActivity {
     }
 
     private Spinner spCustomer, spMedicine;
-    private TextView tvNetPricePreview, tvItemTotalPreview, tvSubTotalPreview, tvGrandTotalPreview, tvDuePreview;
+    private TextView tvSelectedStock, tvNetPricePreview, tvItemTotalPreview, tvSubTotalPreview, tvGrandTotalPreview, tvDuePreview;
     private TextInputEditText etItemMrp, etItemDiscount, etItemQty, etOrderDiscount, etPaid, etOrderNotes;
     private MaterialButton btnAddItem, btnSaveOrder;
     private RecyclerView rvCartItems;
@@ -146,10 +151,13 @@ public class OrderDueActivity extends AppCompatActivity {
         btnSaveOrder = findViewById(R.id.btnSaveOrder);
         rvCartItems = findViewById(R.id.rvCartItems);
 
+        attachDynamicStockLabel();
+
         rvCartItems.setLayoutManager(new LinearLayoutManager(this));
         cartAdapter = new CartAdapter(cartList, position -> {
             cartList.remove(position);
             cartAdapter.notifyDataSetChanged();
+            updateStockBannerForSelectedMedicine();
             recalculateOrderSummary();
         });
         rvCartItems.setAdapter(cartAdapter);
@@ -162,6 +170,58 @@ public class OrderDueActivity extends AppCompatActivity {
 
         loadCustomers();
         loadMedicines();
+    }
+
+    private void attachDynamicStockLabel() {
+        if (spMedicine == null || !(spMedicine.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) spMedicine.getParent();
+        int idx = parent.indexOfChild(spMedicine);
+        if (idx < 0) return;
+
+        float density = getResources().getDisplayMetrics().density;
+        tvSelectedStock = new TextView(this);
+        tvSelectedStock.setText("Available Stock: --");
+        tvSelectedStock.setTextSize(13.5f);
+        tvSelectedStock.setPadding(
+                (int) (4 * density),
+                (int) (6 * density),
+                (int) (4 * density),
+                (int) (4 * density)
+        );
+        parent.addView(tvSelectedStock, idx + 1);
+    }
+
+    private int getCartQtyForMedicine(int medicineId) {
+        double sum = 0.0;
+        for (CartItem item : cartList) {
+            if (item.medicineId == medicineId) {
+                sum += item.quantity;
+            }
+        }
+        return (int) Math.ceil(sum);
+    }
+
+    private void updateStockBannerForSelectedMedicine() {
+        if (tvSelectedStock == null) return;
+        if (selectedMedicine == null) {
+            tvSelectedStock.setText("Available Stock: --");
+            tvSelectedStock.setTextColor(Color.parseColor("#444444"));
+            return;
+        }
+
+        int inCart = getCartQtyForMedicine(selectedMedicine.id);
+        int remaining = Math.max(0, selectedMedicine.stockQty - inCart);
+
+        if (remaining <= 0) {
+            tvSelectedStock.setText("Out of Stock (Total: " + selectedMedicine.stockQty + ", In Cart: " + inCart + ")");
+            tvSelectedStock.setTextColor(Color.parseColor("#C62828"));
+        } else if (remaining <= selectedMedicine.lowStockAlert) {
+            tvSelectedStock.setText("Low Stock: " + remaining + " left (Total: " + selectedMedicine.stockQty + ", In Cart: " + inCart + ")");
+            tvSelectedStock.setTextColor(Color.parseColor("#EF6C00"));
+        } else {
+            tvSelectedStock.setText("Available Stock: " + remaining + " (Total: " + selectedMedicine.stockQty + ", In Cart: " + inCart + ")");
+            tvSelectedStock.setTextColor(Color.parseColor("#00695C"));
+        }
     }
 
     private void loadCustomers() {
@@ -252,11 +312,15 @@ public class OrderDueActivity extends AppCompatActivity {
                             for (int i = 0; i < arr.length(); i++) {
                                 JSONObject m = arr.getJSONObject(i);
                                 double medDisc = m.optDouble("default_discount", 0.0);
+                                int stockQty = m.optInt("stock_qty", 0);
+                                int lowAlert = m.optInt("low_stock_alert", 10);
                                 medicineList.add(new MedicineItem(
                                         m.optInt("id", -1),
                                         m.optString("name", ""),
                                         m.optDouble("mrp", 0.0),
-                                        medDisc
+                                        medDisc,
+                                        stockQty,
+                                        lowAlert
                                 ));
                             }
                         }
@@ -277,6 +341,7 @@ public class OrderDueActivity extends AppCompatActivity {
                                     etItemMrp.setText(String.format(Locale.US, "%.2f", selectedMedicine.mrp));
                                     double effectiveDisc = customerDefaultDiscount > 0 ? customerDefaultDiscount : selectedMedicine.defaultDiscount;
                                     etItemDiscount.setText(String.valueOf(effectiveDisc));
+                                    updateStockBannerForSelectedMedicine();
                                     recalculateItemPreview();
                                 }
                             }
@@ -284,6 +349,7 @@ public class OrderDueActivity extends AppCompatActivity {
                             @Override
                             public void onNothingSelected(AdapterView<?> parent) {
                                 selectedMedicine = null;
+                                updateStockBannerForSelectedMedicine();
                             }
                         });
 
@@ -306,6 +372,7 @@ public class OrderDueActivity extends AppCompatActivity {
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
+                validateQtyAgainstStock();
                 recalculateItemPreview();
             }
 
@@ -317,6 +384,21 @@ public class OrderDueActivity extends AppCompatActivity {
         etItemMrp.addTextChangedListener(watcher);
         etItemDiscount.addTextChangedListener(watcher);
         etItemQty.addTextChangedListener(watcher);
+    }
+
+    private boolean validateQtyAgainstStock() {
+        if (selectedMedicine == null) return true;
+        double qty = parseDoubleSafe(etItemQty);
+        int inCart = getCartQtyForMedicine(selectedMedicine.id);
+        int remaining = Math.max(0, selectedMedicine.stockQty - inCart);
+
+        if (qty > remaining) {
+            etItemQty.setError("Max available: " + remaining);
+            return false;
+        } else {
+            etItemQty.setError(null);
+            return true;
+        }
     }
 
     private void setupOrderSummaryListeners() {
@@ -380,6 +462,19 @@ public class OrderDueActivity extends AppCompatActivity {
             return;
         }
 
+        int inCart = getCartQtyForMedicine(selectedMedicine.id);
+        int remaining = Math.max(0, selectedMedicine.stockQty - inCart);
+        if (remaining <= 0) {
+            Toast.makeText(this, selectedMedicine.name + " is out of stock", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (qty > remaining) {
+            etItemQty.setError("Only " + remaining + " left in stock");
+            etItemQty.requestFocus();
+            Toast.makeText(this, "Cannot add " + (int) qty + ". Only " + remaining + " available", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
         double netPrice = mrp - ((mrp * disc) / 100.0);
         if (netPrice < 0) netPrice = 0.0;
         double totalPrice = Math.round(netPrice * qty * 100.0) / 100.0;
@@ -397,6 +492,7 @@ public class OrderDueActivity extends AppCompatActivity {
 
         cartAdapter.notifyDataSetChanged();
         etItemQty.setText("");
+        updateStockBannerForSelectedMedicine();
         recalculateItemPreview();
         recalculateOrderSummary();
     }
