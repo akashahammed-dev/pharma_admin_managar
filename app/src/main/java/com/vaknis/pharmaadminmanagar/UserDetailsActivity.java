@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -26,7 +27,9 @@ import com.android.volley.toolbox.JsonObjectRequest;
 import com.android.volley.toolbox.StringRequest;
 import com.android.volley.toolbox.Volley;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -75,6 +78,9 @@ public class UserDetailsActivity extends AppCompatActivity {
     private MaterialButton btnToggleOfficerStatus;
     private MaterialButton btnLogout;
     private Spinner spDatePeriod;
+
+    private MaterialCardView cardAdminHandover;
+    private TextView tvHandoverPending, tvHandoverBreakdown, tvHandoverRecentList;
 
     private int currentUserId = -1;
     private int targetUserId = -1;
@@ -125,7 +131,7 @@ public class UserDetailsActivity extends AppCompatActivity {
         tvPeriodPaid = findViewById(R.id.tvPeriodPaid);
         tvPeriodDue = findViewById(R.id.tvPeriodDue);
 
-        attachStatusToggleAndLogoutControls();
+        attachStatusToggleHandoverAndLogoutControls();
 
         String name = getIntent().getStringExtra(EXTRA_USER_NAME);
         String username = getIntent().getStringExtra(EXTRA_USER_USERNAME);
@@ -165,15 +171,27 @@ public class UserDetailsActivity extends AppCompatActivity {
         fetchUserDetailsWithPeriod();
     }
 
-    private void attachStatusToggleAndLogoutControls() {
+    private void attachStatusToggleHandoverAndLogoutControls() {
         if (tvRole == null || !(tvRole.getParent() instanceof ViewGroup)) return;
         ViewGroup parent = (ViewGroup) tvRole.getParent();
         float density = getResources().getDisplayMetrics().density;
 
         tvAccountStatusBadge = new TextView(this);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        badgeLp.topMargin = (int) (8 * density);
+        badgeLp.bottomMargin = (int) (6 * density);
+        tvAccountStatusBadge.setLayoutParams(badgeLp);
         tvAccountStatusBadge.setText("Account Status: ACTIVE");
-        tvAccountStatusBadge.setTextSize(13f);
-        tvAccountStatusBadge.setPadding(0, (int) (6 * density), 0, (int) (6 * density));
+        tvAccountStatusBadge.setTextSize(12f);
+        tvAccountStatusBadge.setPadding(
+                (int) (10 * density),
+                (int) (4 * density),
+                (int) (10 * density),
+                (int) (4 * density)
+        );
 
         int roleIdx = parent.indexOfChild(tvRole);
         parent.addView(tvAccountStatusBadge, roleIdx >= 0 ? roleIdx + 1 : parent.getChildCount());
@@ -186,7 +204,53 @@ public class UserDetailsActivity extends AppCompatActivity {
         int anchorIdx = spDatePeriod != null ? parent.indexOfChild(spDatePeriod) : -1;
         parent.addView(btnToggleOfficerStatus, anchorIdx >= 0 ? anchorIdx : parent.getChildCount());
 
-        // নিজের প্রোফাইল দেখলে নিচে Logout বাটন (অন্য অফিসারের প্রোফাইলে নয়)
+        if ("admin".equals(currentRole) && currentUserId != targetUserId) {
+            cardAdminHandover = new MaterialCardView(this);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            cardLp.topMargin = (int) (14 * density);
+            cardAdminHandover.setLayoutParams(cardLp);
+            cardAdminHandover.setCardElevation(3f * density);
+            cardAdminHandover.setRadius(10f * density);
+            cardAdminHandover.setCardBackgroundColor(Color.parseColor("#F8FAFC"));
+
+            LinearLayout inner = new LinearLayout(this);
+            inner.setOrientation(LinearLayout.VERTICAL);
+            int pad = (int) (14 * density);
+            inner.setPadding(pad, pad, pad, pad);
+
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText("Cash Handover Summary (Admin Only)");
+            tvTitle.setTextSize(15f);
+            tvTitle.setTextColor(Color.parseColor("#1E293B"));
+            inner.addView(tvTitle);
+
+            tvHandoverPending = new TextView(this);
+            tvHandoverPending.setText("Total Pending Handover: ৳ 0.00");
+            tvHandoverPending.setTextSize(15f);
+            tvHandoverPending.setTextColor(Color.parseColor("#C62828"));
+            tvHandoverPending.setPadding(0, (int) (4 * density), 0, (int) (2 * density));
+            inner.addView(tvHandoverPending);
+
+            tvHandoverBreakdown = new TextView(this);
+            tvHandoverBreakdown.setText("Collected: ৳ 0.00 | Received: ৳ 0.00");
+            tvHandoverBreakdown.setTextSize(13f);
+            tvHandoverBreakdown.setTextColor(Color.parseColor("#334155"));
+            inner.addView(tvHandoverBreakdown);
+
+            tvHandoverRecentList = new TextView(this);
+            tvHandoverRecentList.setTextSize(12f);
+            tvHandoverRecentList.setTextColor(Color.parseColor("#475569"));
+            tvHandoverRecentList.setPadding(0, (int) (8 * density), 0, 0);
+            tvHandoverRecentList.setVisibility(View.GONE);
+            inner.addView(tvHandoverRecentList);
+
+            cardAdminHandover.addView(inner);
+            parent.addView(cardAdminHandover);
+        }
+
         if (currentUserId > 0 && currentUserId == targetUserId) {
             btnLogout = new MaterialButton(this);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -204,14 +268,24 @@ public class UserDetailsActivity extends AppCompatActivity {
         }
     }
 
+    private void applyPillStyle(TextView tv, int bgColor, int textColor) {
+        if (tv == null) return;
+        float radius = 12f * getResources().getDisplayMetrics().density;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(radius);
+        tv.setBackground(bg);
+        tv.setTextColor(textColor);
+    }
+
     private void updateStatusUi() {
         if (tvAccountStatusBadge != null) {
             if (targetIsActive == 1) {
                 tvAccountStatusBadge.setText("Account Status: ACTIVE");
-                tvAccountStatusBadge.setTextColor(Color.parseColor("#00695C"));
+                applyPillStyle(tvAccountStatusBadge, Color.parseColor("#E8F5E9"), Color.parseColor("#1B5E20"));
             } else {
                 tvAccountStatusBadge.setText("Account Status: INACTIVE (Login Blocked)");
-                tvAccountStatusBadge.setTextColor(Color.parseColor("#C62828"));
+                applyPillStyle(tvAccountStatusBadge, Color.parseColor("#FFEBEE"), Color.parseColor("#B71C1C"));
             }
         }
 
@@ -366,6 +440,11 @@ public class UserDetailsActivity extends AppCompatActivity {
                             tvPeriodDue.setText("Due in Period: ৳ " + pDue);
                         }
 
+                        bindAdminHandoverSummary(
+                                obj.optJSONObject("handover_summary"),
+                                obj.optJSONArray("recent_handovers")
+                        );
+
                     } catch (JSONException e) {
                         Log.e(TAG, "User details JSON error: " + response, e);
                         Toast.makeText(this, "Invalid server response", Toast.LENGTH_SHORT).show();
@@ -376,6 +455,47 @@ public class UserDetailsActivity extends AppCompatActivity {
 
         req.setRetryPolicy(new DefaultRetryPolicy(15000, 0, DefaultRetryPolicy.DEFAULT_BACKOFF_MULT));
         Volley.newRequestQueue(this).add(req);
+    }
+
+    private void bindAdminHandoverSummary(JSONObject summary, JSONArray recentArr) {
+        if (cardAdminHandover == null || summary == null) return;
+        cardAdminHandover.setVisibility(View.VISIBLE);
+
+        String collected = summary.optString("total_collected", "0.00");
+        String received = summary.optString("total_received", "0.00");
+        String pending = summary.optString("pending_handover", "0.00");
+
+        double pendingVal = 0.0;
+        try {
+            pendingVal = Double.parseDouble(pending);
+        } catch (Exception ignored) {
+        }
+
+        tvHandoverPending.setText("Total Pending Handover: ৳ " + pending);
+        tvHandoverPending.setTextColor(Color.parseColor(pendingVal <= 0.009 ? "#00695C" : "#C62828"));
+        tvHandoverBreakdown.setText("Collected: ৳ " + collected + " | Received: ৳ " + received);
+
+        if (tvHandoverRecentList != null) {
+            if (recentArr == null || recentArr.length() == 0) {
+                tvHandoverRecentList.setVisibility(View.GONE);
+            } else {
+                StringBuilder sb = new StringBuilder("Recent Handovers:\n");
+                for (int i = 0; i < recentArr.length(); i++) {
+                    JSONObject h = recentArr.optJSONObject(i);
+                    if (h == null) continue;
+                    int ordId = h.optInt("order_id", 0);
+                    double amt = h.optDouble("amount", 0.0);
+                    String dt = h.optString("created_at", "");
+                    String note = h.optString("note", "").trim();
+                    if ("null".equalsIgnoreCase(note)) note = "";
+                    sb.append(String.format(Locale.US, "• #ORD-%d: ৳ %.2f (%s)", ordId, amt, dt));
+                    if (!note.isEmpty()) sb.append(" — ").append(note);
+                    if (i < recentArr.length() - 1) sb.append("\n");
+                }
+                tvHandoverRecentList.setText(sb.toString());
+                tvHandoverRecentList.setVisibility(View.VISIBLE);
+            }
+        }
     }
 
     public static void logout(Activity activity) {
